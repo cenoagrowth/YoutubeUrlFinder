@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+openai
+openpyxl
+requests
+python-multipart
+python-dotenv
+yt-dlp
