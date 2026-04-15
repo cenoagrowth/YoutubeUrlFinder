@@ -1,7 +1,7 @@
 fastapi
 uvicorn[standard]
 sqlalchemy
-openai
+google-generativeai
 openpyxl
 requests
 python-multipart

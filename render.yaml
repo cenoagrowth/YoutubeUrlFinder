@@ -1,0 +1,30 @@
+# Render Blueprint - deploys YT URL Finder as a single Docker service.
+# Docs: https://render.com/docs/blueprint-spec
+#
+# NOTE: The free tier does not support persistent disks, so the SQLite file
+# lives on the container's ephemeral filesystem. Data survives between requests
+# but is wiped on every deploy/restart. For a 2-person internal tool this is
+# usually fine. If you want persistence across restarts, upgrade the plan and
+# uncomment the `disk` block below (and set DATABASE_URL accordingly).
+services:
+  - type: web
+    name: yt-url-finder
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false          # set this in the Render dashboard, not in git
+      - key: GEMINI_MODEL
+        value: gemini-1.5-flash
+      - key: CORS_ORIGINS
+        value: "*"
+    # disk:
+    #   name: data
+    #   mountPath: /app/backend/data
+    #   sizeGB: 1
+    # Then also set:
+    #   - key: DATABASE_URL
+    #     value: sqlite:////app/backend/data/yt_finder.db

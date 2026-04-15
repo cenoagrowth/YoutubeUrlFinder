@@ -1,4 +1,6 @@
-const BASE = import.meta.env.VITE_API_BASE || "http://localhost:8001/api";
+// In production, the frontend is served by the backend, so we use a relative path.
+// In local dev (vite dev server on :5174), point VITE_API_BASE at http://localhost:8001/api.
+const BASE = import.meta.env.VITE_API_BASE || "/api";
 
 async function req(method, path, body) {
   const res = await fetch(`${BASE}${path}`, {

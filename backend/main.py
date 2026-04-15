@@ -8,9 +8,10 @@ from datetime import datetime
 from typing import List, Optional
 from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session, selectinload
-import openai
+import google.generativeai as genai
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 from dotenv import load_dotenv
@@ -38,11 +39,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY")
 
-if not OPENAI_API_KEY:
-    print("WARNING: OPENAI_API_KEY is not set. Keyword generation will fail.")
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
+else:
+    print("WARNING: GEMINI_API_KEY is not set. Keyword generation will fail.")
 
 create_tables()
 
@@ -214,32 +218,28 @@ def propose_keywords(run_id: int, db: Session = Depends(get_db)):
     lang_map = {"turkish": "Turkish", "english": "English", "both": "Both Turkish and English (50/50 mix)"}
     lang_label = lang_map.get(run.language, run.language)
 
-    if not OPENAI_API_KEY:
-        raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured on the server")
-    client = openai.OpenAI(api_key=OPENAI_API_KEY)
-    message = client.chat.completions.create(
-        model="gpt-4o",
-        max_tokens=1024,
-        messages=[
-            {
-                "role": "user",
-                "content": (
-                    f'Given topic "{run.topic}" and language "{lang_label}", '
-                    f"generate 15-20 YouTube search keywords that someone would use to find videos about this topic. "
-                    f"Return a JSON array of strings only, no explanation. "
-                    f"For Turkish: use natural Turkish search phrases. "
-                    f"For English: use natural English phrases. "
-                    f"For Both: mix 50/50."
-                ),
-            }
-        ],
+    if not GEMINI_API_KEY:
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured on the server")
+
+    prompt = (
+        f'Given topic "{run.topic}" and language "{lang_label}", '
+        f"generate 15-20 YouTube search keywords that someone would use to find videos about this topic. "
+        f"Return a JSON array of strings only, no explanation. "
+        f"For Turkish: use natural Turkish search phrases. "
+        f"For English: use natural English phrases. "
+        f"For Both: mix 50/50."
     )
 
-    text = message.choices[0].message.content.strip()
+    model = genai.GenerativeModel(GEMINI_MODEL)
+    response = model.generate_content(
+        prompt,
+        generation_config={"max_output_tokens": 1024, "temperature": 0.7},
+    )
+    text = (response.text or "").strip()
     # Extract JSON array from response
     match = re.search(r'\[.*?\]', text, re.DOTALL)
     if not match:
-        raise HTTPException(status_code=500, detail="Claude returned invalid response")
+        raise HTTPException(status_code=500, detail="LLM returned invalid response")
 
     keywords_list = json.loads(match.group())
 
@@ -428,3 +428,30 @@ def export_run(run_id: int, db: Session = Depends(get_db)):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+# ─── Serve frontend (single-page app) ────────────────────────────────────────
+# The frontend build output is copied into backend/static during the Docker build.
+# We serve /assets/* directly and fall back to index.html for client-side routes.
+
+_static_dir = os.path.join(os.path.dirname(__file__), "static")
+
+if os.path.isdir(_static_dir):
+    _assets_dir = os.path.join(_static_dir, "assets")
+    if os.path.isdir(_assets_dir):
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        # Never intercept API or health routes
+        if full_path.startswith("api/") or full_path == "health":
+            raise HTTPException(status_code=404, detail="Not found")
+
+        candidate = os.path.join(_static_dir, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+
+        index_path = os.path.join(_static_dir, "index.html")
+        if os.path.isfile(index_path):
+            return FileResponse(index_path)
+        raise HTTPException(status_code=404, detail="Frontend not built")
